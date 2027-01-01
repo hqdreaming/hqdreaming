@@ -134,13 +134,91 @@
       <button id="closeAuthModal" type="button" class="btn-danger">Fechar ✕</button>
     </div>
     <div class="modal-body">
-      <form id="authForm" style="display:flex;flex-direction:column;gap:12px;width:100%;max-width:380px;background:var(--surface);padding:28px;border-radius:var(--radius);border:1px solid var(--border);box-shadow:0 20px 50px rgba(0,0,0,0.5);">
+      <form id="authForm" class="auth-card">
+        <input id="authDisplayName" type="text" placeholder="Seu nome de perfil (ex: Mikael)" maxlength="40" class="hidden" style="width:100%;">
         <input id="authEmail" type="email" placeholder="Seu e-mail" autocomplete="email" required style="width:100%;">
         <input id="authPassword" type="password" placeholder="Sua senha (mín. 6 caracteres)" autocomplete="current-password" required style="width:100%;">
         <button id="authSubmitBtn" type="submit" class="btn-primary">Entrar</button>
         <button id="toggleRegisterBtn" type="button" class="btn-ghost">Criar conta</button>
-        <small id="authFeedback" style="color:var(--accent-amber);text-align:center;min-height:18px;"></small>
+        <small id="authFeedback" class="auth-feedback"></small>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal de Perfil Personalizável -->
+  <div id="profileModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+    <div class="modal-header">
+      <h2 id="profileModalTitle">Meu Perfil — HqDreaming</h2>
+      <button id="closeProfileModal" type="button" class="btn-danger">Fechar ✕</button>
+    </div>
+    <div class="modal-body profile-modal-body">
+      <div class="profile-card">
+        <!-- Banner com pré-visualização -->
+        <div id="profileBannerPreview" class="profile-banner">
+          <label class="banner-upload-btn" title="Alterar banner">
+            Alterar banner
+            <input id="bannerFileInput" type="file" accept="image/*" hidden>
+          </label>
+        </div>
+
+        <!-- Avatar sobreposto + Nome -->
+        <div class="profile-identity">
+          <div class="profile-avatar-wrap">
+            <img id="profileAvatarPreview" class="profile-avatar" src="" alt="Avatar do perfil">
+            <span id="profileAvatarFallback" class="profile-avatar-fallback">HQ</span>
+            <label class="avatar-upload-btn" title="Trocar foto">
+              📷
+              <input id="avatarFileInput" type="file" accept="image/*" hidden>
+            </label>
+          </div>
+          <div class="profile-identity-text">
+            <h3 id="profileNameHeading">Leitor</h3>
+            <small id="profileEmailHeading">email@exemplo.com</small>
+          </div>
+        </div>
+
+        <!-- Formulário de personalização -->
+        <form id="profileForm" class="profile-form">
+          <label>
+            Nome de exibição
+            <input id="profileDisplayName" type="text" maxlength="40" placeholder="Seu apelido ou nome">
+          </label>
+
+          <label>
+            Bio curta
+            <input id="profileBio" type="text" maxlength="160" placeholder="Ex: Fã de Marvel, mangás e horror...">
+          </label>
+
+          <div class="profile-links-row">
+            <label>
+              URL da foto (opcional)
+              <input id="profileAvatarUrl" type="url" placeholder="https://.../foto.png">
+            </label>
+            <label>
+              URL do banner (opcional)
+              <input id="profileBannerUrl" type="url" placeholder="https://.../banner.jpg">
+            </label>
+          </div>
+
+          <div class="accent-picker">
+            <span>Cor de destaque do perfil</span>
+            <div id="accentSwatches" class="swatch-row">
+              <button type="button" class="swatch active" data-color="#fbbf24" style="background:#fbbf24" aria-label="Âmbar"></button>
+              <button type="button" class="swatch" data-color="#ff4d4f" style="background:#ff4d4f" aria-label="Vermelho"></button>
+              <button type="button" class="swatch" data-color="#22d3ee" style="background:#22d3ee" aria-label="Ciano"></button>
+              <button type="button" class="swatch" data-color="#a78bfa" style="background:#a78bfa" aria-label="Violeta"></button>
+              <button type="button" class="swatch" data-color="#34d399" style="background:#34d399" aria-label="Esmeralda"></button>
+              <button type="button" class="swatch" data-color="#f472b6" style="background:#f472b6" aria-label="Rosa"></button>
+            </div>
+          </div>
+
+          <div class="profile-actions">
+            <button id="saveProfileBtn" type="submit" class="btn-primary">Salvar perfil</button>
+            <button id="profileLogoutBtn" type="button" class="btn-ghost">Sair da conta</button>
+          </div>
+          <small id="profileFeedback" class="auth-feedback"></small>
+        </form>
+      </div>
     </div>
   </div>
 
