@@ -13,13 +13,15 @@ const CACHE_KEY = `unified_v5_${ROOT_FOLDER_ID}`;
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
 const MAX_FOLDERS = 120;
-const FETCH_TIMEOUT_MS = 9000;
+const FETCH_TIMEOUT_MS = 25000;
 
 const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
 
 const catalogContainer = document.getElementById('catalogContainer');
 const statusEl = document.getElementById('status');
 const rootFilter = document.getElementById('rootFilter');
+const formatFilter = document.getElementById('formatFilter');
+const inspectFormatsBtn = document.getElementById('inspectFormatsBtn');
 const searchInput = document.getElementById('searchInput');
 const syncBtn = document.getElementById('syncBtn');
 const importJsonBtn = document.getElementById('importJsonBtn');
@@ -56,8 +58,14 @@ let activeComic = null;
 let activeVolumeIdx = 0;
 let isSyncing = false;
 
+let readerMode = null; // 'pdf' | 'archive' | null
 let pdfjsLibCache = null;
 let pdfDoc = null;
+let archivePages = []; // Array<{ name, url }>
+let fflateCache = null;
+let unrarCache = null;
+let unrarWasmCache = null;
+
 let currentPage = 1;
 let totalPages = 1;
 let isAnimatingTurn = false;
@@ -66,6 +74,53 @@ let dragState = null;
 
 function isFileProtocol() {
   return window.location.protocol === 'file:';
+}
+
+function getComicExtension(name = '') {
+  const m = String(name).toLowerCase().match(/\.(pdf|cbz|cbr|zip|rar)$/);
+  return m ? m[1] : '';
+}
+
+function detectVolumeFormat(vol) {
+  const ext = getComicExtension(vol?.name || '');
+  if (ext === 'cbz' || ext === 'zip') return 'CBZ';
+  if (ext === 'cbr' || ext === 'rar') return 'CBR';
+  if (ext === 'pdf') return 'PDF';
+  const mime = String(vol?.mimeType || '').toLowerCase();
+  if (mime.includes('zip') || mime.includes('cbz')) return 'CBZ';
+  if (mime.includes('rar') || mime.includes('cbr')) return 'CBR';
+  if (mime.includes('pdf')) return 'PDF';
+  return 'OUTRO';
+}
+
+function isComicArchiveMime(mimeType = '', name = '') {
+  const ext = getComicExtension(name);
+  if (['pdf', 'cbz', 'cbr', 'zip', 'rar'].includes(ext)) return true;
+  if (mimeType && mimeType.startsWith('image/')) return true;
+  return [
+    'application/pdf',
+    'application/x-cbr',
+    'application/x-cbz',
+    'application/vnd.comicbook+zip',
+    'application/vnd.comicbook-rar',
+    'application/vnd.rar',
+    'application/x-rar-compressed',
+    'application/zip',
+    'application/x-zip-compressed',
+    'application/octet-stream'
+  ].includes(String(mimeType).toLowerCase());
+}
+
+function isImageEntryName(name = '') {
+  if (/(?:^|\/)__MACOSX\//i.test(name) || /(?:^|\/)\._/i.test(name)) return false;
+  return /\.(jpe?g|png|webp|gif|avif)$/i.test(name);
+}
+
+function revokeArchiveUrls() {
+  for (const p of archivePages) {
+    if (p?.url) URL.revokeObjectURL(p.url);
+  }
+  archivePages = [];
 }
 
 function setTurnProgress(progress) {
@@ -125,10 +180,9 @@ function extractVolumeLabel(rawName) {
 function parseEditionKey(rawName, folderParts = []) {
   const parts = (folderParts || []).map((p) => cleanTitleArtifacts(p)).filter(Boolean);
   const fileBase = cleanTitleArtifacts(
-    String(rawName || '').replace(/\.(pdf|cbz|cbr|jpg|jpeg|png|webp)$/i, '')
+    String(rawName || '').replace(/\.(pdf|cbz|cbr|zip|rar|jpg|jpeg|png|webp)$/i, '')
   );
 
-  // Pasta mais específica (ex.: "Fugitivos 2020" ou "Guerra Civil") representa a edição
   const editionFolder = parts.length ? parts[parts.length - 1] : '';
   const parentFolder = parts.length > 1 ? parts[parts.length - 2] : '';
 
@@ -136,7 +190,6 @@ function parseEditionKey(rawName, folderParts = []) {
   const yearMatch = sourceForYear.match(/\b(19\d{2}|20\d{2})\b/);
   const edition = yearMatch ? yearMatch[1] : 'EDIÇÃO PADRÃO';
 
-  // Evita que o título do card vire apenas "CAPÍTULO 07" / "VOLUME 01" quando existe pasta
   const isGenericChapterName =
     /^(?:vol(?:ume)?|v|cap(?:itulo|ítulo)?|parte|ed(?:icao|ição)?|n[º°]?|hq|scan)?\s*[-_.]?\s*\d{1,4}$/i.test(
       fileBase
@@ -156,7 +209,6 @@ function parseEditionKey(rawName, folderParts = []) {
         .replace(/\b(scan|hq|cbr|cbz|pdf|completo)\b/gi, ' ')
     ) || rawName;
 
-  // Agrupa todos os volumes da mesma pasta/edição em um único card
   const groupBase = parts.length ? parts.join('__') : `${title}__${edition}`;
   const key = normalizeText(groupBase) || `${normalizeText(title)}__${normalizeText(edition)}`;
 
@@ -259,7 +311,7 @@ async function collectFilesBFS(rootFolder, onProgress) {
             visited.add(f.id);
             queue.push({ id: f.id, pathParts: [...current.pathParts, f.name] });
           }
-        } else if (f.mimeType === 'application/pdf' || (f.mimeType && f.mimeType.startsWith('image/'))) {
+        } else if (isComicArchiveMime(f.mimeType, f.name)) {
           out.push({
             id: f.id,
             name: f.name,
@@ -321,7 +373,7 @@ function mergeByTitleAndEdition(rootFolders, filesByRoot) {
 
 function populateRootFilter() {
   const current = rootFilter.value || 'ALL';
-  rootFilter.innerHTML = '<option value="ALL">Todas as pastas</option>';
+  rootFilter.innerHTML = '<option value="ALL">Todas as coleções</option>';
   unifiedCatalog.forEach((r) => {
     const opt = document.createElement('option');
     opt.value = r.rootId;
@@ -337,8 +389,36 @@ function formatSize(bytes) {
   return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
 }
 
+function inspectFormats() {
+  const rows = [];
+  const counts = { CBZ: 0, CBR: 0, PDF: 0, OUTRO: 0 };
+
+  for (const root of unifiedCatalog) {
+    for (const comic of root.items || []) {
+      for (const vol of comic.volumes || []) {
+        const fmt = detectVolumeFormat(vol);
+        counts[fmt] = (counts[fmt] || 0) + 1;
+        rows.push({
+          pasta: root.rootName,
+          edicao: comic.title,
+          arquivo: vol.name,
+          formato: fmt,
+          mime: vol.mimeType || ''
+        });
+      }
+    }
+  }
+
+  console.table(rows);
+  statusEl.textContent =
+    `Formatos -> CBZ: ${counts.CBZ} • CBR: ${counts.CBR} • PDF: ${counts.PDF}` +
+    (counts.OUTRO ? ` • OUTRO: ${counts.OUTRO}` : '') +
+    ' (tabela completa no Console F12)';
+}
+
 function renderCatalog(extraNote = '') {
   const selectedRoot = rootFilter.value;
+  const selectedFormat = formatFilter?.value || 'ALL';
   const query = searchInput.value.trim().toLowerCase();
 
   catalogContainer.innerHTML = '';
@@ -348,13 +428,24 @@ function renderCatalog(extraNote = '') {
   unifiedCatalog.forEach((root) => {
     if (selectedRoot !== 'ALL' && root.rootId !== selectedRoot) return;
 
-    const filtered = root.items.filter((item) => {
-      if (!query) return true;
-      return (
-        `${item.title} ${item.edition} ${item.folderLabel || ''}`.toLowerCase().includes(query) ||
-        item.volumes.some((v) => v.name.toLowerCase().includes(query))
-      );
-    });
+    const filtered = root.items
+      .map((item) => {
+        const matchingVolumes =
+          selectedFormat === 'ALL'
+            ? item.volumes
+            : item.volumes.filter((v) => detectVolumeFormat(v) === selectedFormat);
+
+        if (!matchingVolumes.length) return null;
+
+        if (!query) return { ...item, volumes: matchingVolumes };
+
+        const matchText =
+          `${item.title} ${item.edition} ${item.folderLabel || ''}`.toLowerCase().includes(query) ||
+          matchingVolumes.some((v) => v.name.toLowerCase().includes(query));
+
+        return matchText ? { ...item, volumes: matchingVolumes } : null;
+      })
+      .filter(Boolean);
 
     if (!filtered.length) return;
 
@@ -384,10 +475,12 @@ function renderCatalog(extraNote = '') {
         ? `<img src="${comic.cover}" alt="${comic.title}" loading="lazy">`
         : `<div style="height:100%;display:grid;place-items:center;font-size:2.4rem;">🦸</div>`;
 
+      const formatsBadge = [...new Set(comic.volumes.map(detectVolumeFormat))].join('/');
+
       card.innerHTML = `
         <div class="comic-cover">
           ${coverHtml}
-          <span class="vol-badge">${comic.volumes.length} VOL.</span>
+          <span class="vol-badge">${comic.volumes.length} VOL. • ${formatsBadge}</span>
         </div>
         <div class="comic-body">
           <div class="comic-title">${comic.title}</div>
@@ -423,7 +516,18 @@ async function getPdfJs() {
   return mod;
 }
 
-async function fetchPdfBytesWithFallback(fileId) {
+function matchesArchiveSignature(bytes, expectedKind) {
+  const isPdf = bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  const isRar = bytes[0] === 0x52 && bytes[1] === 0x61 && bytes[2] === 0x72 && bytes[3] === 0x21;
+
+  if (expectedKind === 'pdf') return isPdf;
+  if (expectedKind === 'cbz') return isZip;
+  if (expectedKind === 'cbr') return isRar || isZip;
+  return true;
+}
+
+async function fetchArchiveBytesWithFallback(fileId, expectedKind = 'pdf') {
   const driveUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&key=${API_KEY}`;
   const candidates = [driveUrl];
 
@@ -433,14 +537,15 @@ async function fetchPdfBytesWithFallback(fileId) {
 
   for (const url of candidates) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) continue;
       const buf = await res.arrayBuffer();
-      const head = new Uint8Array(buf.slice(0, 5));
-      const isPdfHeader = head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46;
-      if (isPdfHeader) return new Uint8Array(buf);
+      const bytes = new Uint8Array(buf);
+      if (bytes.length < 16) continue;
+      if (!matchesArchiveSignature(bytes, expectedKind)) continue;
+      return bytes;
     } catch {
       // tenta próxima origem
     } finally {
@@ -449,6 +554,82 @@ async function fetchPdfBytesWithFallback(fileId) {
   }
 
   return null;
+}
+
+async function loadZipLikePages(bytes) {
+  if (!fflateCache) {
+    fflateCache = await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
+  }
+  const entries = fflateCache.unzipSync(bytes);
+  const files = Object.entries(entries)
+    .filter(([name, data]) => isImageEntryName(name) && data && data.byteLength > 0)
+    .sort(([a], [b]) => collator.compare(a, b));
+
+  return files.map(([name, data]) => {
+    const ext = name.split('.').pop().toLowerCase();
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const blob = new Blob([data], { type: mime });
+    return { name, url: URL.createObjectURL(blob) };
+  });
+}
+
+async function loadCbrPages(bytes) {
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  if (isZip) return loadZipLikePages(bytes);
+
+  if (!unrarCache) {
+    unrarCache = await import('https://cdn.jsdelivr.net/npm/node-unrar-js@0.2.6/esm/index.js');
+  }
+  if (!unrarWasmCache) {
+    const wasmUrls = [
+      'https://cdn.jsdelivr.net/npm/node-unrar-js@0.2.6/esm/js/unrar.wasm',
+      'https://unpkg.com/node-unrar-js@0.2.6/esm/js/unrar.wasm'
+    ];
+    for (const u of wasmUrls) {
+      const r = await fetch(u).catch(() => null);
+      if (r && r.ok) {
+        unrarWasmCache = await r.arrayBuffer();
+        break;
+      }
+    }
+  }
+  if (!unrarWasmCache) throw new Error('WASM do unrar indisponível');
+
+  const extractor = await unrarCache.createExtractorFromData({
+    wasmBinary: unrarWasmCache,
+    data: bytes
+  });
+  const extracted = extractor.extract({
+    filepathFilter: (entryPath) => isImageEntryName(entryPath)
+  });
+
+  const pages = [];
+  for (const file of extracted.files) {
+    const header = file.fileHeader;
+    if (header?.flags?.directory || !file.extraction?.length) continue;
+    const ext = header.name.split('.').pop().toLowerCase();
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const blob = new Blob([file.extraction], { type: mime });
+    pages.push({ name: header.name, url: URL.createObjectURL(blob) });
+  }
+
+  return pages.sort((a, b) => collator.compare(a.name, b.name));
+}
+
+function loadImageBitmapFromUrl(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || img.width;
+      c.height = img.naturalHeight || img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      resolve(c);
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
 }
 
 function copyCanvasBitmap(source, target) {
@@ -462,6 +643,15 @@ function copyCanvasBitmap(source, target) {
 
 async function renderPageToBitmap(pageNum) {
   if (pageCache.has(pageNum)) return pageCache.get(pageNum);
+
+  if (readerMode === 'archive') {
+    const entry = archivePages[pageNum - 1];
+    if (!entry) throw new Error('Página inválida');
+    const bmp = await loadImageBitmapFromUrl(entry.url);
+    pageCache.set(pageNum, bmp);
+    return bmp;
+  }
+
   const page = await pdfDoc.getPage(pageNum);
   const viewport = page.getViewport({ scale: 1.35 });
   const temp = document.createElement('canvas');
@@ -472,8 +662,12 @@ async function renderPageToBitmap(pageNum) {
   return temp;
 }
 
+function hasReadablePages() {
+  return (readerMode === 'pdf' && Boolean(pdfDoc)) || (readerMode === 'archive' && archivePages.length > 0);
+}
+
 function updateReaderControls() {
-  if (pdfDoc) {
+  if (hasReadablePages()) {
     pageIndicator.textContent = `Página ${currentPage} / ${totalPages}`;
     prevPageBtn.disabled = currentPage <= 1 || isAnimatingTurn;
     nextPageBtn.disabled = currentPage >= totalPages || isAnimatingTurn;
@@ -505,7 +699,7 @@ async function showStaticPage(pageNum) {
 async function goHorizontal(direction) {
   if (!activeComic) return;
 
-  if (pdfDoc) {
+  if (hasReadablePages()) {
     const target = direction === 'next' ? currentPage + 1 : currentPage - 1;
     if (isAnimatingTurn || target < 1 || target > totalPages) return;
 
@@ -538,6 +732,7 @@ async function goHorizontal(direction) {
 }
 
 function activateVolumeFallback(vol, msg) {
+  readerMode = null;
   readerStatus.classList.remove('hidden');
   readerStatus.innerHTML =
     `${msg} — <a href="${vol.webViewLink}" target="_blank" rel="noopener" style="color:#facc15;text-decoration:underline;">Abrir no Drive ↗</a>`;
@@ -575,7 +770,9 @@ async function setActiveVolume(idx) {
   prevVolumeBtn.disabled = activeVolumeIdx === 0;
   nextVolumeBtn.disabled = activeVolumeIdx === activeComic.volumes.length - 1;
 
+  readerMode = null;
   pdfDoc = null;
+  revokeArchiveUrls();
   pageCache.clear();
   readerFrame.src = '';
   embedStage.classList.add('hidden');
@@ -584,13 +781,46 @@ async function setActiveVolume(idx) {
   readerStatus.textContent = 'Carregando páginas para folhear...';
   pageIndicator.textContent = 'Carregando...';
 
-  const isPdf = /\.pdf$/i.test(vol.name);
-  if (!isPdf || isFileProtocol()) {
-    activateVolumeFallback(vol, isFileProtocol() ? 'Abra com Live Server para folhear' : 'Arquivo não-PDF');
+  if (isFileProtocol()) {
+    activateVolumeFallback(vol, 'Abra com Live Server para folhear');
     return;
   }
 
-  const bytes = await fetchPdfBytesWithFallback(vol.id);
+  const fmt = detectVolumeFormat(vol);
+
+  if (fmt === 'CBZ' || fmt === 'CBR') {
+    readerStatus.textContent = `Baixando e extraindo ${fmt}...`;
+    const bytes = await fetchArchiveBytesWithFallback(vol.id, fmt.toLowerCase());
+    if (!bytes) {
+      activateVolumeFallback(vol, `Falha ao baixar ${fmt} (CORS, permissão ou tamanho)`);
+      return;
+    }
+
+    try {
+      const pages = fmt === 'CBZ' ? await loadZipLikePages(bytes) : await loadCbrPages(bytes);
+      if (!pages.length) {
+        activateVolumeFallback(vol, `Nenhuma imagem encontrada no ${fmt}`);
+        return;
+      }
+      archivePages = pages;
+      readerMode = 'archive';
+      totalPages = archivePages.length;
+      readerStatus.classList.add('hidden');
+      readerModeHint.textContent = `${fmt} • Arraste para o lado, clique nas bordas ou use ← →`;
+      await showStaticPage(1);
+    } catch (err) {
+      console.error(err);
+      activateVolumeFallback(vol, `Falha ao descompactar ${fmt} (RAR5/corrompido)`);
+    }
+    return;
+  }
+
+  if (fmt !== 'PDF') {
+    activateVolumeFallback(vol, 'Formato não suportado para folhear');
+    return;
+  }
+
+  const bytes = await fetchArchiveBytesWithFallback(vol.id, 'pdf');
   if (!bytes) {
     activateVolumeFallback(vol, 'CORS bloqueou o folheado direto');
     return;
@@ -599,6 +829,7 @@ async function setActiveVolume(idx) {
   try {
     const pdfjsLib = await getPdfJs();
     pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+    readerMode = 'pdf';
     totalPages = pdfDoc.numPages;
     readerStatus.classList.add('hidden');
     readerModeHint.textContent = 'Arraste para o lado, clique nas bordas ou use ← →';
@@ -609,7 +840,7 @@ async function setActiveVolume(idx) {
 }
 
 bookSpread.addEventListener('pointerdown', (e) => {
-  if (!pdfDoc || isAnimatingTurn) return;
+  if (!hasReadablePages() || isAnimatingTurn) return;
   if (e.target === zonePrev || e.target === zoneNext) return;
   dragState = { startX: e.clientX, dir: null };
   bookSpread.classList.add('dragging');
@@ -673,12 +904,16 @@ nextVolumeBtn.addEventListener('click', () => setActiveVolume(activeVolumeIdx + 
 closeModal.addEventListener('click', () => {
   readerModal.classList.add('hidden');
   readerFrame.src = '';
+  readerMode = null;
   pdfDoc = null;
+  revokeArchiveUrls();
   pageCache.clear();
   activeComic = null;
 });
 
 rootFilter.addEventListener('change', () => renderCatalog());
+formatFilter?.addEventListener('change', () => renderCatalog());
+inspectFormatsBtn?.addEventListener('click', inspectFormats);
 searchInput.addEventListener('input', () => renderCatalog());
 
 function normalizeImportedCatalog(raw) {
@@ -756,7 +991,7 @@ async function syncDrive(silent = false) {
       }
     } else {
       const directFiles = rootChildren
-        .filter((f) => f.mimeType === 'application/pdf' || (f.mimeType && f.mimeType.startsWith('image/')))
+        .filter((f) => isComicArchiveMime(f.mimeType, f.name))
         .map((f) => ({
           id: f.id,
           name: f.name,
