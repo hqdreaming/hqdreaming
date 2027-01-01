@@ -3,8 +3,8 @@ const API_KEY = 'AIzaSyAk1t_xXwzgaaX_GKdXeEv1bOCKe8LOeaE';
 const ROOT_FOLDER_ID = '1bKItlwUctANgjJ4pbqZUVS5WdsaAs-wB';
 const STATIC_CATALOG_URL = './catalogo.json';
 
-// Opcional: se você tiver um proxy próprio com CORS liberado, coloque aqui (ex: 'https://seu-proxy.workers.dev/?url=')
-const CUSTOM_CORS_PROXY = '';
+// Proxy próprio com CORS liberado (Cloudflare Worker)
+const CUSTOM_CORS_PROXY = 'https://hqdreaming-proxy.eagleclash123.workers.dev/?url=';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const CACHE_DB_NAME = 'hqdreaming_db_v5';
@@ -103,28 +103,63 @@ function normalizeText(str) {
     .trim();
 }
 
+function cleanTitleArtifacts(str) {
+  return String(str || '')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\[\s*\]/g, ' ')
+    .replace(/\s*[-–—_]+\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function extractVolumeLabel(rawName) {
-  const match = rawName.match(/(?:vol(?:ume)?|v|cap(?:itulo)?|parte|ed(?:icao)?)\s*[-_.]?\s*(\d+)/i);
-  if (match) return `VOLUME ${match[1]}`;
-  const endNum = rawName.match(/(?:^|[\s_-])(\d{1,3})(?:\.[a-z0-9]+)?$/i);
-  if (endNum) return `VOLUME ${endNum[1]}`;
+  const match = String(rawName || '').match(
+    /(?:^|[\s([_-])(?:vol(?:ume)?|v|cap(?:itulo)?|parte|ed(?:icao)?|n[º°]?)\s*[-_.]?\s*(\d{1,4})(?=$|[\s)\]_.-])/i
+  );
+  if (match) return `VOLUME ${Number(match[1])}`;
+  const endNum = String(rawName || '').match(/(?:^|[\s_-])(\d{1,3})(?:\.[a-z0-9]+)?$/i);
+  if (endNum) return `VOLUME ${Number(endNum[1])}`;
   return 'EDIÇÃO ÚNICA';
 }
 
 function parseEditionKey(rawName, folderParts = []) {
-  const combinedSource = `${folderParts.join(' ')} ${rawName}`.replace(/\.(pdf|cbz|cbr|jpg|jpeg|png|webp)$/i, '');
-  const yearMatch = combinedSource.match(/\b(19\d{2}|20\d{2})\b/);
+  const parts = (folderParts || []).map((p) => cleanTitleArtifacts(p)).filter(Boolean);
+  const fileBase = cleanTitleArtifacts(
+    String(rawName || '').replace(/\.(pdf|cbz|cbr|jpg|jpeg|png|webp)$/i, '')
+  );
+
+  // Pasta mais específica (ex.: "Fugitivos 2020" ou "Guerra Civil") representa a edição
+  const editionFolder = parts.length ? parts[parts.length - 1] : '';
+  const parentFolder = parts.length > 1 ? parts[parts.length - 2] : '';
+
+  const sourceForYear = `${editionFolder} ${parentFolder} ${fileBase}`;
+  const yearMatch = sourceForYear.match(/\b(19\d{2}|20\d{2})\b/);
   const edition = yearMatch ? yearMatch[1] : 'EDIÇÃO PADRÃO';
 
-  const cleanedTitle = combinedSource
-    .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
-    .replace(/\b(vol(?:ume)?|v|cap(?:itulo)?|parte|ed(?:icao)?|hq|scan|completo)\s*[-_.]?\s*\d*\b/gi, ' ')
-    .replace(/[-_]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Evita que o título do card vire apenas "CAPÍTULO 07" / "VOLUME 01" quando existe pasta
+  const isGenericChapterName =
+    /^(?:vol(?:ume)?|v|cap(?:itulo|ítulo)?|parte|ed(?:icao|ição)?|n[º°]?|hq|scan)?\s*[-_.]?\s*\d{1,4}$/i.test(
+      fileBase
+    );
 
-  const title = cleanedTitle || folderParts[folderParts.length - 1] || rawName;
-  const key = `${normalizeText(title)}__${normalizeText(edition)}`;
+  let rawTitle = editionFolder || fileBase || rawName;
+  if (editionFolder && isGenericChapterName && parentFolder) {
+    rawTitle = `${parentFolder} ${editionFolder}`;
+  } else if (!editionFolder && isGenericChapterName) {
+    rawTitle = rawName;
+  }
+
+  const title =
+    cleanTitleArtifacts(
+      String(rawTitle)
+        .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+        .replace(/\b(scan|hq|cbr|cbz|pdf|completo)\b/gi, ' ')
+    ) || rawName;
+
+  // Agrupa todos os volumes da mesma pasta/edição em um único card
+  const groupBase = parts.length ? parts.join('__') : `${title}__${edition}`;
+  const key = normalizeText(groupBase) || `${normalizeText(title)}__${normalizeText(edition)}`;
+
   return { key, title: title.toUpperCase(), edition };
 }
 
@@ -254,7 +289,16 @@ function mergeByTitleAndEdition(rootFolders, filesByRoot) {
     for (const file of rawFiles) {
       const { key, title, edition } = parseEditionKey(file.name, file.pathParts);
       if (!grouped.has(key)) {
-        grouped.set(key, { key, title, edition, cover: '', totalSize: 0, volumes: [] });
+        const folderLabel = (file.pathParts || []).filter(Boolean).join(' / ');
+        grouped.set(key, {
+          key,
+          title,
+          edition,
+          folderLabel,
+          cover: '',
+          totalSize: 0,
+          volumes: []
+        });
       }
       const entry = grouped.get(key);
       entry.volumes.push(file);
@@ -307,7 +351,7 @@ function renderCatalog(extraNote = '') {
     const filtered = root.items.filter((item) => {
       if (!query) return true;
       return (
-        `${item.title} ${item.edition}`.toLowerCase().includes(query) ||
+        `${item.title} ${item.edition} ${item.folderLabel || ''}`.toLowerCase().includes(query) ||
         item.volumes.some((v) => v.name.toLowerCase().includes(query))
       );
     });
@@ -348,7 +392,7 @@ function renderCatalog(extraNote = '') {
         <div class="comic-body">
           <div class="comic-title">${comic.title}</div>
           <div class="comic-edition">${comic.edition}</div>
-          <div class="comic-meta">${formatSize(comic.totalSize)}</div>
+          <div class="comic-meta">${[comic.folderLabel, formatSize(comic.totalSize)].filter(Boolean).join(' • ')}</div>
           <div class="comic-actions">
             <button type="button" class="btn-read">Ler compilado</button>
           </div>
