@@ -3,46 +3,68 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HqDreaming — Biblioteca de HQs</title>
+  <title>HqDreaming — Sua Estante Digital de HQs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="hero-bg" aria-hidden="true"></div>
-  <div class="hero-halftone" aria-hidden="true"></div>
+  <div class="ambient-bg" aria-hidden="true"></div>
+  <div class="halftone-overlay" aria-hidden="true"></div>
 
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <span class="brand-badge">HQ</span>
-        <div>
+        <span class="brand-badge" aria-hidden="true">HQ</span>
+        <div class="brand-text">
           <h1>HqDreaming</h1>
-          <small>Arquivo unificado • Google Drive</small>
+          <small>Biblioteca digital • Múltiplos universos</small>
         </div>
       </div>
 
       <div class="controls">
-        <select id="rootFilter" aria-label="Filtrar por pasta principal">
-          <option value="ALL">Todas as pastas</option>
-        </select>
-        <input type="text" id="searchInput" placeholder="Buscar título, ano ou volume...">
-        <button id="syncBtn" type="button" class="btn-secondary">Sincronizar Drive</button>
-        <button id="importJsonBtn" type="button" class="btn-secondary">Importar JSON</button>
-        <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
-        <button id="clearCacheBtn" type="button" class="btn-secondary">Limpar cache</button>
+        <div class="search-group">
+          <select id="rootFilter" aria-label="Filtrar por pasta principal">
+            <option value="ALL">Todas as coleções</option>
+          </select>
+          <input type="text" id="searchInput" placeholder="Buscar título, editora, ano ou volume...">
+        </div>
+
+        <div class="action-group">
+          <select id="formatFilter" aria-label="Filtrar por formato">
+            <option value="ALL">Todos (CBZ/CBR/PDF)</option>
+            <option value="CBZ">CBZ</option>
+            <option value="CBR">CBR</option>
+            <option value="PDF">PDF</option>
+          </select>
+          <button id="inspectFormatsBtn" type="button" class="btn-secondary">Listar formatos</button>
+          <button id="syncBtn" type="button" class="btn-primary">Sincronizar Drive</button>
+          <button id="importJsonBtn" type="button" class="btn-secondary">Importar JSON</button>
+          <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
+          <button id="clearCacheBtn" type="button" class="btn-ghost" title="Limpar cache local">Limpar cache</button>
+          <button id="openAuthBtn" type="button" class="btn-secondary">Entrar</button>
+          <button id="logoutBtn" type="button" class="btn-ghost hidden">Sair</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <section class="hero-banner container">
-    <div class="hero-copy">
-      <span class="tag">EDIÇÕES COMPILADAS</span>
-      <h2>MESMA HQ, MESMA EDIÇÃO, TUDO EM UM SÓ LUGAR</h2>
-      <p>Volumes como <strong>Guerras Secretas 2015 (Vol. 1, Vol. 2...)</strong> são unificados em um único card, com passagem lateral para esquerda e direita.</p>
+  <section class="container">
+    <div class="hero-banner">
+      <div class="hero-copy">
+        <div class="genre-pills">
+          <span class="tag tag-accent">QUADRINHOS</span>
+          <span class="tag tag-dark">GRAPHIC NOVELS</span>
+          <span class="tag tag-dark">INDIES &amp; CLÁSSICOS</span>
+          <span class="tag tag-amber">EDIÇÕES UNIFICADAS</span>
+        </div>
+        <h2>TODAS AS SUAS HQS, DE QUALQUER UNIVERSO, EM UM SÓ LUGAR</h2>
+        <p>Volumes da mesma série e edição são agrupados automaticamente em um único card, prontos para leitura horizontal com efeito de folhear páginas.</p>
+      </div>
+
+      <div id="status" class="status-pill">Preparando estante...</div>
     </div>
-    <div id="status" class="status-pill">Preparando estante...</div>
   </section>
 
   <main class="container">
@@ -58,15 +80,15 @@
       <div class="modal-actions">
         <button id="prevVolume" type="button">← Vol. anterior</button>
         <button id="nextVolume" type="button">Próx. vol. →</button>
-        <a id="externalLink" href="#" target="_blank" rel="noopener">Abrir volume ↗</a>
+        <a id="externalLink" href="#" target="_blank" rel="noopener">Abrir no Drive ↗</a>
         <button id="closeModal" type="button" class="btn-danger">Fechar ✕</button>
       </div>
     </div>
 
     <div class="reader-toolbar">
-      <button id="prevPage" type="button">◀ Esquerda (Voltar)</button>
+      <button id="prevPage" type="button">◀ Voltar</button>
       <span id="pageIndicator" class="page-indicator">Página 1 / 1</span>
-      <button id="nextPage" type="button">Direita (Avançar) ▶</button>
+      <button id="nextPage" type="button">Avançar ▶</button>
       <span id="readerModeHint" class="reader-hint">Arraste para o lado, clique nas bordas ou use ← →</span>
     </div>
 
@@ -105,6 +127,24 @@
     </div>
   </div>
 
+  <!-- Modal de Login / Cadastro -->
+  <div id="authModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-header">
+      <h2 id="authModalTitle">HqDreaming — Conta</h2>
+      <button id="closeAuthModal" type="button" class="btn-danger">Fechar ✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="authForm" style="display:flex;flex-direction:column;gap:12px;width:100%;max-width:380px;background:var(--surface);padding:28px;border-radius:var(--radius);border:1px solid var(--border);box-shadow:0 20px 50px rgba(0,0,0,0.5);">
+        <input id="authEmail" type="email" placeholder="Seu e-mail" autocomplete="email" required style="width:100%;">
+        <input id="authPassword" type="password" placeholder="Sua senha (mín. 6 caracteres)" autocomplete="current-password" required style="width:100%;">
+        <button id="authSubmitBtn" type="submit" class="btn-primary">Entrar</button>
+        <button id="toggleRegisterBtn" type="button" class="btn-ghost">Criar conta</button>
+        <small id="authFeedback" style="color:var(--accent-amber);text-align:center;min-height:18px;"></small>
+      </form>
+    </div>
+  </div>
+
   <script src="script.js"></script>
+  <script src="auth.js"></script>
 </body>
 </html>
