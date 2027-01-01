@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HqDreaming — Biblioteca de HQs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="hero-bg" aria-hidden="true"></div>
+  <div class="hero-halftone" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">HQ</span>
+        <div>
+          <h1>HqDreaming</h1>
+          <small>Arquivo unificado • Google Drive</small>
+        </div>
+      </div>
+
+      <div class="controls">
+        <select id="rootFilter" aria-label="Filtrar por pasta principal">
+          <option value="ALL">Todas as pastas</option>
+        </select>
+        <input type="text" id="searchInput" placeholder="Buscar título, ano ou volume...">
+        <button id="syncBtn" type="button" class="btn-secondary">Sincronizar Drive</button>
+        <button id="importJsonBtn" type="button" class="btn-secondary">Importar JSON</button>
+        <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
+        <button id="clearCacheBtn" type="button" class="btn-secondary">Limpar cache</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero-banner container">
+    <div class="hero-copy">
+      <span class="tag">EDIÇÕES COMPILADAS</span>
+      <h2>MESMA HQ, MESMA EDIÇÃO, TUDO EM UM SÓ LUGAR</h2>
+      <p>Volumes como <strong>Guerras Secretas 2015 (Vol. 1, Vol. 2...)</strong> são unificados em um único card, com passagem lateral para esquerda e direita.</p>
+    </div>
+    <div id="status" class="status-pill">Preparando estante...</div>
+  </section>
+
+  <main class="container">
+    <div id="catalogContainer" class="catalog"></div>
+  </main>
+
+  <div id="readerModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="modalTitle">Título da Edição</h2>
+        <select id="volumeSelect" aria-label="Escolher volume"></select>
+      </div>
+      <div class="modal-actions">
+        <button id="prevVolume" type="button">← Vol. anterior</button>
+        <button id="nextVolume" type="button">Próx. vol. →</button>
+        <a id="externalLink" href="#" target="_blank" rel="noopener">Abrir volume ↗</a>
+        <button id="closeModal" type="button" class="btn-danger">Fechar ✕</button>
+      </div>
+    </div>
+
+    <div class="reader-toolbar">
+      <button id="prevPage" type="button">◀ Esquerda (Voltar)</button>
+      <span id="pageIndicator" class="page-indicator">Página 1 / 1</span>
+      <button id="nextPage" type="button">Direita (Avançar) ▶</button>
+      <span id="readerModeHint" class="reader-hint">Arraste para o lado, clique nas bordas ou use ← →</span>
+    </div>
+
+    <div class="modal-body">
+      <div id="flipStage" class="flip-stage">
+        <div id="bookSpread" class="book-spread" aria-label="Folheado horizontal da HQ">
+          <div class="sheet sheet-under">
+            <canvas id="underCanvas"></canvas>
+            <div class="spine-shadow" aria-hidden="true"></div>
+          </div>
+
+          <div id="turningSheet" class="sheet sheet-turning">
+            <div class="face face-front">
+              <canvas id="frontCanvas"></canvas>
+              <div class="curl-shade" aria-hidden="true"></div>
+              <div class="curl-highlight" aria-hidden="true"></div>
+            </div>
+            <div class="face face-back">
+              <canvas id="backCanvas"></canvas>
+              <div class="curl-shade reverse" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <button id="zonePrev" class="hit-zone hit-left" type="button" aria-label="Página anterior"></button>
+          <button id="zoneNext" class="hit-zone hit-right" type="button" aria-label="Próxima página"></button>
+        </div>
+
+        <div id="embedStage" class="embed-stage hidden">
+          <iframe id="readerFrame" class="reader-frame" src="" allow="autoplay"></iframe>
+          <button id="embedPrev" class="side-nav side-left" type="button" aria-label="Volume ou página anterior">◀</button>
+          <button id="embedNext" class="side-nav side-right" type="button" aria-label="Próximo volume ou página">▶</button>
+        </div>
+
+        <div id="readerStatus" class="reader-toast hidden">Carregando páginas...</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
