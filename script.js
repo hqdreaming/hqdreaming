@@ -10,7 +10,7 @@ const CUSTOM_CORS_PROXY = 'https://hqdreaming-proxy.eagleclash123.workers.dev/?u
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const CACHE_DB_NAME = 'hqdreaming_db_v5';
 const CACHE_STORE = 'catalog_store';
-const CACHE_KEY = `unified_static_v6_${ROOT_FOLDER_ID}`;
+const CACHE_KEY = `unified_merged_v7_${ROOT_FOLDER_ID}`;
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
 const MAX_FOLDERS = 3000;
@@ -969,6 +969,82 @@ formatFilter?.addEventListener('change', () => renderCatalog());
 inspectFormatsBtn?.addEventListener('click', inspectFormats);
 searchInput.addEventListener('input', () => renderCatalog());
 
+function canonicalSeriesKey(comic) {
+  const rawTitle = String(comic?.title || '');
+  const edition = String(comic?.edition || '');
+  const firstVolName = String(comic?.volumes?.[0]?.name || '');
+
+  const yearMatch = `${edition} ${rawTitle} ${firstVolName}`.match(/\b(19\d{2}|20\d{2})\b/);
+  const year = yearMatch ? yearMatch[1] : 'PADRAO';
+
+  const baseTitle = normalizeText(
+    rawTitle
+      .replace(/#\d+\b/g, ' ')
+      .replace(/\b(parte|pt|vol|volume|ed|edicao|edição|cap|capitulo|capítulo|n|num|numero|número)\s*[-_.]?\s*\d+\b/gi, ' ')
+      .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+      .replace(/\b(marvel|dc|scan|hq|cbr|cbz|pdf|completo|pack|omnibus|capa dura)\b/gi, ' ')
+  );
+
+  return `${baseTitle || normalizeText(rawTitle)}__${year}`;
+}
+
+function remergeCatalog(catalog) {
+  if (!Array.isArray(catalog)) return [];
+
+  return catalog.map((root) => {
+    const grouped = new Map();
+
+    for (const comic of root.items || []) {
+      const key = canonicalSeriesKey(comic);
+      if (!grouped.has(key)) {
+        const yearMatch = `${comic.edition || ''} ${comic.title || ''}`.match(/\b(19\d{2}|20\d{2})\b/);
+        grouped.set(key, {
+          key,
+          title:
+            cleanTitleArtifacts(
+              String(comic.title || '')
+                .replace(/#\d+\b/g, ' ')
+                .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+            ).toUpperCase() || comic.title,
+          edition: yearMatch ? yearMatch[1] : (comic.edition || 'EDIÇÃO PADRÃO'),
+          folderLabels: new Set(comic.folderLabel ? [comic.folderLabel] : []),
+          cover: comic.cover || '',
+          totalSize: 0,
+          volumesById: new Map()
+        });
+      }
+
+      const entry = grouped.get(key);
+      if (comic.folderLabel) entry.folderLabels.add(comic.folderLabel);
+      if (!entry.cover && comic.cover) entry.cover = comic.cover;
+      entry.totalSize += Number(comic.totalSize || 0);
+
+      for (const vol of comic.volumes || []) {
+        const volKey = vol.id || `${vol.name}__${vol.size || 0}`;
+        if (!entry.volumesById.has(volKey)) {
+          entry.volumesById.set(volKey, vol);
+        }
+      }
+    }
+
+    const items = Array.from(grouped.values())
+      .map((entry) => ({
+        key: entry.key,
+        title: entry.title,
+        edition: entry.edition,
+        folderLabel: Array.from(entry.folderLabels).slice(0, 2).join(' • '),
+        cover: entry.cover,
+        totalSize: entry.totalSize,
+        volumes: Array.from(entry.volumesById.values()).sort((a, b) =>
+          collator.compare(a.name, b.name)
+        )
+      }))
+      .sort((a, b) => collator.compare(`${a.title} ${a.edition}`, `${b.title} ${b.edition}`));
+
+    return { ...root, items };
+  });
+}
+
 function normalizeImportedCatalog(raw) {
   const list = Array.isArray(raw)
     ? raw
@@ -980,11 +1056,11 @@ function normalizeImportedCatalog(raw) {
 
   if (!list.length) return [];
 
-  if (!list[0]?.items && (list[0]?.title || list[0]?.volumes)) {
-    return [{ rootId: ROOT_FOLDER_ID, rootName: 'HqDreaming', items: list }];
-  }
+  const normalized = !list[0]?.items && (list[0]?.title || list[0]?.volumes)
+    ? [{ rootId: ROOT_FOLDER_ID, rootName: 'HqDreaming', items: list }]
+    : list;
 
-  return list;
+  return remergeCatalog(normalized);
 }
 
 async function tryLoadStaticCatalog(timeoutMs = 12000) {
