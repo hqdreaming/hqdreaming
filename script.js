@@ -72,6 +72,10 @@ let isAnimatingTurn = false;
 const pageCache = new Map();
 let dragState = null;
 
+function isAdmin() {
+  return Boolean(window.HqAuth?.isAdmin?.());
+}
+
 function isFileProtocol() {
   return window.location.protocol === 'file:';
 }
@@ -380,7 +384,8 @@ function populateRootFilter() {
     opt.textContent = r.rootName;
     rootFilter.appendChild(opt);
   });
-  rootFilter.value = current;
+  const exists = Array.from(rootFilter.options).some((opt) => opt.value === current);
+  rootFilter.value = exists ? current : 'ALL';
 }
 
 function formatSize(bytes) {
@@ -390,6 +395,7 @@ function formatSize(bytes) {
 }
 
 function inspectFormats() {
+  if (!isAdmin()) return;
   const rows = [];
   const counts = { CBZ: 0, CBR: 0, PDF: 0, OUTRO: 0 };
 
@@ -941,7 +947,7 @@ async function tryLoadStaticCatalog(timeoutMs = 1500) {
 async function syncDrive(silent = false) {
   if (isSyncing) return;
   isSyncing = true;
-  syncBtn.disabled = true;
+  if (syncBtn) syncBtn.disabled = true;
 
   try {
     const selectedRoot = rootFilter.value;
@@ -1016,14 +1022,25 @@ async function syncDrive(silent = false) {
     if (!silent) statusEl.textContent = `❌ ${err.message}`;
   } finally {
     isSyncing = false;
-    syncBtn.disabled = false;
+    if (syncBtn) syncBtn.disabled = false;
   }
 }
 
-syncBtn.addEventListener('click', () => syncDrive(false));
-importJsonBtn?.addEventListener('click', () => jsonFileInput?.click());
+syncBtn?.addEventListener('click', () => {
+  if (!isAdmin()) return;
+  syncDrive(false);
+});
+
+importJsonBtn?.addEventListener('click', () => {
+  if (!isAdmin()) return;
+  jsonFileInput?.click();
+});
 
 jsonFileInput?.addEventListener('change', async (e) => {
+  if (!isAdmin()) {
+    e.target.value = '';
+    return;
+  }
   const file = e.target.files?.[0];
   if (!file) return;
   try {
@@ -1041,6 +1058,7 @@ jsonFileInput?.addEventListener('change', async (e) => {
 });
 
 clearCacheBtn?.addEventListener('click', async () => {
+  if (!isAdmin()) return;
   try {
     const db = await openDB();
     await new Promise((resolve, reject) => {
