@@ -14,6 +14,7 @@ const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
 const MAX_FOLDERS = 3000;
 const FETCH_TIMEOUT_MS = 25000;
+const MAX_VISIBLE_PER_SECTION = 150;
 
 const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
 
@@ -210,11 +211,13 @@ function parseEditionKey(rawName, folderParts = []) {
     cleanTitleArtifacts(
       String(rawTitle)
         .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
-        .replace(/\b(scan|hq|cbr|cbz|pdf|completo)\b/gi, ' ')
+        .replace(/\b(vol(?:ume)?|v|cap(?:itulo|ítulo)?|parte|ed(?:icao|ição)?|n[º°]?)\s*[-_.]?\s*\d{1,4}\b/gi, ' ')
+        .replace(/\b(scan|hq|cbr|cbz|pdf|completo|pack|colecao|coleção)\b/gi, ' ')
     ) || rawName;
 
-  const groupBase = parts.length ? parts.join('__') : `${title}__${edition}`;
-  const key = normalizeText(groupBase) || `${normalizeText(title)}__${normalizeText(edition)}`;
+  const normTitle = normalizeText(title) || normalizeText(fileBase);
+  const normEdition = normalizeText(edition);
+  const key = `${normTitle}__${normEdition}`;
 
   return { key, title: title.toUpperCase(), edition };
 }
@@ -295,7 +298,7 @@ async function collectFilesBFS(rootFolder, onProgress) {
   let scanned = 0;
   let errors = 0;
 
-  const workers = Array.from({ length: 5 }, async () => {
+  const workers = Array.from({ length: 3 }, async () => {
     while (queue.length > 0 && scanned < MAX_FOLDERS) {
       const current = queue.shift();
       if (!current) return;
@@ -345,18 +348,19 @@ function mergeByTitleAndEdition(rootFolders, filesByRoot) {
     for (const file of rawFiles) {
       const { key, title, edition } = parseEditionKey(file.name, file.pathParts);
       if (!grouped.has(key)) {
-        const folderLabel = (file.pathParts || []).filter(Boolean).join(' / ');
         grouped.set(key, {
           key,
           title,
           edition,
-          folderLabel,
+          folderLabels: new Set(),
           cover: '',
           totalSize: 0,
           volumes: []
         });
       }
       const entry = grouped.get(key);
+      const folderLabel = (file.pathParts || []).filter(Boolean).join(' / ');
+      if (folderLabel) entry.folderLabels.add(folderLabel);
       entry.volumes.push(file);
       entry.totalSize += file.size;
       if (!entry.cover && file.thumbnailLink) {
@@ -366,7 +370,12 @@ function mergeByTitleAndEdition(rootFolders, filesByRoot) {
 
     const items = Array.from(grouped.values())
       .map((entry) => ({
-        ...entry,
+        key: entry.key,
+        title: entry.title,
+        edition: entry.edition,
+        folderLabel: Array.from(entry.folderLabels).slice(0, 2).join(' • '),
+        cover: entry.cover,
+        totalSize: entry.totalSize,
         volumes: entry.volumes.sort((a, b) => collator.compare(a.name, b.name))
       }))
       .sort((a, b) => collator.compare(`${a.title} ${a.edition}`, `${b.title} ${b.edition}`));
@@ -455,7 +464,7 @@ function renderCatalog(extraNote = '') {
 
     if (!filtered.length) return;
 
-    const visible = filtered;
+    const visible = query ? filtered : filtered.slice(0, MAX_VISIBLE_PER_SECTION);
     const volCount = filtered.reduce((acc, it) => acc + it.volumes.length, 0);
     totalEditions += filtered.length;
     totalVolumes += volCount;
@@ -929,7 +938,7 @@ function normalizeImportedCatalog(raw) {
   return [];
 }
 
-async function tryLoadStaticCatalog(timeoutMs = 1500) {
+async function tryLoadStaticCatalog(timeoutMs = 8000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -1078,8 +1087,7 @@ async function init() {
   if (cached?.data?.length) {
     unifiedCatalog = cached.data;
     populateRootFilter();
-    renderCatalog('cache');
-    if (Date.now() - cached.savedAt > CACHE_TTL_MS) syncDrive(true);
+    renderCatalog('cache local');
     return;
   }
 
@@ -1092,7 +1100,7 @@ async function init() {
     return;
   }
 
-  await syncDrive(false);
+  statusEl.textContent = 'Catálogo estático não encontrado. Entre como Admin para sincronizar.';
 }
 
 init();
