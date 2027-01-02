@@ -17,6 +17,13 @@ const MAX_FOLDERS = 3000;
 const FETCH_TIMEOUT_MS = 25000;
 const MAX_VISIBLE_PER_SECTION = 150;
 
+const PROGRESS_STORAGE_PREFIX = 'hqdreaming_progress_v1_';
+const FAMOUS_KEYWORDS = [
+  'guerras secretas', 'secret wars', 'vingadores', 'avengers', 'homem aranha',
+  'spider man', 'x men', 'batman', 'watchmen', 'dinastia m', 'guerra civil',
+  'crise nas infinitas terras', 'sandman', 'demolidor', 'invencivel'
+];
+
 const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
 
 const catalogContainer = document.getElementById('catalogContainer');
@@ -56,6 +63,11 @@ const pageIndicator = document.getElementById('pageIndicator');
 const prevPageBtn = document.getElementById('prevPage');
 const nextPageBtn = document.getElementById('nextPage');
 
+const zoomOutBtn = document.getElementById('zoomOutBtn');
+const zoomInBtn = document.getElementById('zoomInBtn');
+const zoomIndicator = document.getElementById('zoomIndicator');
+const fitWidthBtn = document.getElementById('fitWidthBtn');
+
 let unifiedCatalog = [];
 let activeComic = null;
 let activeVolumeIdx = 0;
@@ -75,6 +87,9 @@ let isAnimatingTurn = false;
 const pageCache = new Map();
 let dragState = null;
 
+let readerZoom = 1;
+let fitToWidth = false;
+
 function isAdmin() {
   return Boolean(window.HqAuth?.isAdmin?.());
 }
@@ -82,6 +97,45 @@ function isAdmin() {
 function isFileProtocol() {
   return window.location.protocol === 'file:';
 }
+
+function formatRootDisplayName(rootName = '') {
+  const norm = normalizeText(rootName);
+
+  if (norm.includes('OBRAS') || norm.includes('ESPETACULARES')) {
+    return 'MARVEL OBRAS ESPETACULARES';
+  }
+  if (norm.includes('PERSONAGENS') || norm.includes('PERSSONAGENS')) {
+    return 'MARVEL PERSSONAGENS';
+  }
+  return rootName;
+}
+
+function applyReaderZoom() {
+  readerZoom = Math.max(0.8, Math.min(2.6, readerZoom));
+  bookSpread.style.setProperty('--zoom', String(readerZoom));
+  bookSpread.classList.toggle('fit-width', fitToWidth);
+  if (zoomIndicator) {
+    zoomIndicator.textContent = fitToWidth ? 'LARG.' : `${Math.round(readerZoom * 100)}%`;
+  }
+}
+
+zoomInBtn?.addEventListener('click', () => {
+  fitToWidth = false;
+  readerZoom += 0.25;
+  applyReaderZoom();
+});
+
+zoomOutBtn?.addEventListener('click', () => {
+  fitToWidth = false;
+  readerZoom -= 0.25;
+  applyReaderZoom();
+});
+
+fitWidthBtn?.addEventListener('click', () => {
+  fitToWidth = !fitToWidth;
+  readerZoom = 1;
+  applyReaderZoom();
+});
 
 function getComicExtension(name = '') {
   const m = String(name).toLowerCase().match(/\.(pdf|cbz|cbr|zip|rar)$/);
@@ -382,7 +436,7 @@ function mergeByTitleAndEdition(rootFolders, filesByRoot) {
       }))
       .sort((a, b) => collator.compare(`${a.title} ${a.edition}`, `${b.title} ${b.edition}`));
 
-    return { rootId: root.id, rootName: root.name, items };
+    return { rootId: root.id, rootName: formatRootDisplayName(root.name), items };
   });
 }
 
@@ -392,7 +446,7 @@ function populateRootFilter() {
   unifiedCatalog.forEach((r) => {
     const opt = document.createElement('option');
     opt.value = r.rootId;
-    opt.textContent = r.rootName;
+    opt.textContent = formatRootDisplayName(r.rootName);
     rootFilter.appendChild(opt);
   });
   const exists = Array.from(rootFilter.options).some((opt) => opt.value === current);
@@ -405,6 +459,275 @@ function formatSize(bytes) {
   return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
 }
 
+// =========================================================================
+// ⭐ PROGRESSO DE LEITURA, MAIS FAMOSAS E RECOMENDAÇÕES
+// =========================================================================
+
+function getCurrentUserKey() {
+  const auth = window.HqAuth;
+  const user =
+    auth?.getUser?.() ||
+    auth?.currentUser ||
+    (typeof auth?.getUserId === 'function' ? { id: auth.getUserId() } : null);
+
+  const rawId =
+    user?.id || user?.uid || user?.email || user?.username || user?.name || '';
+
+  if (rawId) return `user_${String(rawId).trim().toLowerCase()}`;
+  return auth?.isLoggedIn?.() ? 'user_logado' : 'guest';
+}
+
+function loadReadingProgressMap() {
+  try {
+    const raw = localStorage.getItem(`${PROGRESS_STORAGE_PREFIX}${getCurrentUserKey()}`);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveReadingProgressMap(map) {
+  try {
+    localStorage.setItem(`${PROGRESS_STORAGE_PREFIX}${getCurrentUserKey()}`, JSON.stringify(map));
+  } catch {}
+}
+
+function getComicProgressKey(rootId, comic) {
+  return `${rootId || 'root'}::${comic?.key || comic?.title || ''}`;
+}
+
+function saveReadingProgress(patch = {}) {
+  if (!activeComic) return;
+  const rootObj = unifiedCatalog.find((r) => (r.items || []).includes(activeComic));
+  const rootId = rootObj?.rootId || 'ALL';
+  const key = getComicProgressKey(rootId, activeComic);
+
+  const map = loadReadingProgressMap();
+  const prev = map[key] || {};
+
+  const nextVolumeIdx =
+    typeof patch.volumeIdx === 'number' ? patch.volumeIdx : activeVolumeIdx;
+  const nextPage =
+    typeof patch.page === 'number'
+      ? patch.page
+      : (hasReadablePages() ? currentPage : (prev.page || 1));
+  const nextTotalPages =
+    typeof patch.totalPages === 'number'
+      ? patch.totalPages
+      : (hasReadablePages() ? totalPages : (prev.totalPages || 0));
+
+  map[key] = {
+    rootId,
+    rootName: formatRootDisplayName(rootObj?.rootName || ''),
+    comicKey: activeComic.key,
+    title: activeComic.title,
+    edition: activeComic.edition,
+    volumeIdx: nextVolumeIdx,
+    volumeName: activeComic.volumes?.[nextVolumeIdx]?.name || '',
+    page: Math.max(1, nextPage),
+    totalPages: Math.max(0, nextTotalPages),
+    updatedAt: Date.now()
+  };
+
+  saveReadingProgressMap(map);
+  renderCuratedSections();
+}
+
+function findCatalogComicEntry(progressItem) {
+  for (const root of unifiedCatalog) {
+    if (progressItem.rootId && progressItem.rootId !== 'ALL' && root.rootId !== progressItem.rootId) {
+      continue;
+    }
+    const found = (root.items || []).find(
+      (c) => c.key === progressItem.comicKey || c.title === progressItem.title
+    );
+    if (found) return { root, comic: found };
+  }
+  return null;
+}
+
+function buildFeatureCard(comic, options = {}) {
+  const card = document.createElement('article');
+  card.className = 'comic-card';
+
+  const coverHtml = comic.cover
+    ? `<img src="${comic.cover}" alt="${comic.title}" loading="lazy">`
+    : `<div style="height:100%;display:grid;place-items:center;font-size:2.4rem;">🦸</div>`;
+
+  const formatsBadge = [...new Set((comic.volumes || []).map(detectVolumeFormat))].join('/');
+  const prog = options.progress;
+
+  let progressHtml = '';
+  let actionLabel = options.actionLabel || 'Ler compilado';
+
+  if (prog) {
+    const volNum = (prog.volumeIdx || 0) + 1;
+    const pct =
+      prog.totalPages > 0 ? Math.min(100, Math.round((prog.page / prog.totalPages) * 100)) : 0;
+    actionLabel = `Continuar (Vol. ${volNum} • Pág. ${prog.page || 1})`;
+    progressHtml = `
+      <div class="progress-bar-wrap">
+        <div class="progress-bar-fill" style="width:${pct}%"></div>
+      </div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div class="comic-cover">
+      ${coverHtml}
+      <span class="vol-badge">${comic.volumes.length} VOL. • ${formatsBadge}</span>
+    </div>
+    <div class="comic-body">
+      <div class="comic-title">${comic.title}</div>
+      <div class="comic-edition">${comic.edition}</div>
+      <div class="comic-meta">${options.meta || [comic.folderLabel, formatSize(comic.totalSize)].filter(Boolean).join(' • ')}</div>
+      ${progressHtml}
+      <div class="comic-actions">
+        <button type="button" class="btn-read">${actionLabel}</button>
+      </div>
+    </div>
+  `;
+
+  card.querySelector('.btn-read').addEventListener('click', () => {
+    const startVol = prog ? Math.min(prog.volumeIdx || 0, comic.volumes.length - 1) : 0;
+    openUnifiedReader(comic, startVol, prog?.page || 1);
+  });
+
+  return card;
+}
+
+function getFamousComics(limit = 6) {
+  const all = [];
+  for (const root of unifiedCatalog) {
+    for (const comic of root.items || []) {
+      const norm = normalizeText(`${comic.title} ${comic.folderLabel || ''}`).toLowerCase();
+      const keywordBoost = FAMOUS_KEYWORDS.some((kw) => norm.includes(kw)) ? 1000 : 0;
+      const score = keywordBoost + (comic.volumes?.length || 0) * 10 + (comic.totalSize || 0) / (1024 * 1024 * 50);
+      all.push({ root, comic, score });
+    }
+  }
+  return all.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+function getRecommendedComics(progressList, limit = 6) {
+  const readKeys = new Set(progressList.map((p) => p.comicKey));
+  const preferredTokens = new Set();
+
+  for (const p of progressList) {
+    normalizeText(`${p.title} ${p.rootName || ''}`)
+      .split(/\s+/)
+      .filter((t) => t.length >= 4)
+      .forEach((t) => preferredTokens.add(t));
+  }
+
+  const candidates = [];
+  for (const root of unifiedCatalog) {
+    for (const comic of root.items || []) {
+      if (readKeys.has(comic.key)) continue;
+      const hay = normalizeText(`${comic.title} ${comic.edition} ${comic.folderLabel || ''} ${formatRootDisplayName(root.rootName)}`);
+      let overlap = 0;
+      for (const tok of preferredTokens) {
+        if (hay.includes(tok)) overlap += 1;
+      }
+      const score = overlap * 50 + Math.min(20, comic.volumes?.length || 0);
+      candidates.push({ root, comic, overlap, score });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.slice(0, limit);
+}
+
+function renderCuratedSections() {
+  const continueSection = document.getElementById('continueReadingSection');
+  const continueGrid = document.getElementById('continueReadingGrid');
+  const continueMeta = document.getElementById('continueReadingMeta');
+
+  const famousSection = document.getElementById('famousComicsSection');
+  const famousGrid = document.getElementById('famousComicsGrid');
+
+  const recSection = document.getElementById('recommendationsSection');
+  const recGrid = document.getElementById('recommendationsGrid');
+  const recMeta = document.getElementById('recommendationsMeta');
+
+  if (!unifiedCatalog.length) return;
+
+  // 1. Continuar lendo
+  const map = loadReadingProgressMap();
+  const progressList = Object.values(map).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  if (continueSection && continueGrid) {
+    continueGrid.innerHTML = '';
+    const resolved = progressList
+      .map((p) => ({ progress: p, match: findCatalogComicEntry(p) }))
+      .filter((x) => x.match)
+      .slice(0, 6);
+
+    if (resolved.length) {
+      const userLabel = window.HqAuth?.isLoggedIn?.() ? 'Conta conectada' : 'Sessão local';
+      if (continueMeta) continueMeta.textContent = `${userLabel} • ${resolved.length} em andamento`;
+      resolved.forEach(({ progress, match }) => {
+        continueGrid.appendChild(
+          buildFeatureCard(match.comic, {
+            progress,
+            meta: `${formatRootDisplayName(match.root.rootName)} • Vol. ${(progress.volumeIdx || 0) + 1}/${match.comic.volumes.length}`
+          })
+        );
+      });
+      continueSection.classList.remove('hidden');
+    } else {
+      continueSection.classList.add('hidden');
+    }
+  }
+
+  // 2. HQs mais famosas
+  if (famousSection && famousGrid) {
+    famousGrid.innerHTML = '';
+    const famous = getFamousComics(6);
+    if (famous.length) {
+      famous.forEach(({ root, comic }) => {
+        famousGrid.appendChild(
+          buildFeatureCard(comic, {
+            meta: `${formatRootDisplayName(root.rootName)} • ${comic.volumes.length} vol(s)`,
+            actionLabel: 'Ler destaque'
+          })
+        );
+      });
+      famousSection.classList.remove('hidden');
+    } else {
+      famousSection.classList.add('hidden');
+    }
+  }
+
+  // 3. Recomendações de HQs
+  if (recSection && recGrid) {
+    recGrid.innerHTML = '';
+    const recs = getRecommendedComics(progressList, 6);
+    if (recs.length) {
+      const hasHistory = recs.some((r) => r.overlap > 0);
+      if (recMeta) {
+        recMeta.textContent = hasHistory
+          ? 'Baseadas nas sagas e coleções que você abriu'
+          : 'Seleção inicial para começar';
+      }
+      recs.forEach(({ root, comic }) => {
+        recGrid.appendChild(
+          buildFeatureCard(comic, {
+            meta: `${formatRootDisplayName(root.rootName)} • ${comic.edition}`,
+            actionLabel: 'Recomendar leitura'
+          })
+        );
+      });
+      recSection.classList.remove('hidden');
+    } else {
+      recSection.classList.add('hidden');
+    }
+  }
+}
+
+// =========================================================================
+
 function inspectFormats() {
   if (!isAdmin()) return;
   const rows = [];
@@ -416,7 +739,7 @@ function inspectFormats() {
         const fmt = detectVolumeFormat(vol);
         counts[fmt] = (counts[fmt] || 0) + 1;
         rows.push({
-          pasta: root.rootName,
+          pasta: formatRootDisplayName(root.rootName),
           edicao: comic.title,
           arquivo: vol.name,
           formato: fmt,
@@ -511,7 +834,7 @@ function renderCatalog(extraNote = '') {
     section.className = 'root-section';
     section.innerHTML = `
       <div class="root-header">
-        <h3>${root.rootName}</h3>
+        <h3>${formatRootDisplayName(root.rootName)}</h3>
         <span>${filtered.length} edição(ões) • ${volCount} volume(s) agrupado(s)</span>
       </div>
       <div class="grid"></div>
@@ -552,6 +875,8 @@ function renderCatalog(extraNote = '') {
     grid.appendChild(frag);
     catalogContainer.appendChild(section);
   });
+
+  renderCuratedSections();
 
   const protoNote = isFileProtocol() ? 'abra via Live Server para folhear páginas' : '';
   const combinedNote = [extraNote, protoNote].filter(Boolean).join(' • ');
@@ -706,7 +1031,8 @@ async function renderPageToBitmap(pageNum) {
   }
 
   const page = await pdfDoc.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 1.35 });
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const viewport = page.getViewport({ scale: 2.0 * dpr });
   const temp = document.createElement('canvas');
   temp.width = viewport.width;
   temp.height = viewport.height;
@@ -744,6 +1070,7 @@ async function showStaticPage(pageNum) {
   setTurnProgress(0);
   currentPage = pageNum;
   updateReaderControls();
+  saveReadingProgress({ page: pageNum, totalPages });
 
   if (pageNum + 1 <= totalPages) renderPageToBitmap(pageNum + 1).catch(() => {});
   if (pageNum - 1 >= 1) renderPageToBitmap(pageNum - 1).catch(() => {});
@@ -796,7 +1123,7 @@ function activateVolumeFallback(vol, msg) {
   updateReaderControls();
 }
 
-function openUnifiedReader(comic, startIdx = 0) {
+function openUnifiedReader(comic, startIdx = 0, startPage = 1) {
   activeComic = comic;
   volumeSelect.innerHTML = '';
 
@@ -807,14 +1134,16 @@ function openUnifiedReader(comic, startIdx = 0) {
     volumeSelect.appendChild(opt);
   });
 
-  setActiveVolume(startIdx);
+  applyReaderZoom();
+  setActiveVolume(startIdx, startPage);
   readerModal.classList.remove('hidden');
 }
 
-async function setActiveVolume(idx) {
+async function setActiveVolume(idx, initialPage = 1) {
   if (!activeComic) return;
   activeVolumeIdx = Math.max(0, Math.min(idx, activeComic.volumes.length - 1));
   const vol = activeComic.volumes[activeVolumeIdx];
+  const safeStartPage = Math.max(1, Number(initialPage) || 1);
 
   modalTitle.textContent = `${activeComic.title} (${activeComic.edition})`;
   volumeSelect.value = String(activeVolumeIdx);
@@ -822,6 +1151,8 @@ async function setActiveVolume(idx) {
 
   prevVolumeBtn.disabled = activeVolumeIdx === 0;
   nextVolumeBtn.disabled = activeVolumeIdx === activeComic.volumes.length - 1;
+
+  saveReadingProgress({ volumeIdx: activeVolumeIdx, page: safeStartPage });
 
   readerMode = null;
   pdfDoc = null;
@@ -860,7 +1191,7 @@ async function setActiveVolume(idx) {
       totalPages = archivePages.length;
       readerStatus.classList.add('hidden');
       readerModeHint.textContent = `${fmt} • Arraste para o lado, clique nas bordas ou use ← →`;
-      await showStaticPage(1);
+      await showStaticPage(Math.min(safeStartPage, totalPages));
     } catch (err) {
       console.error(err);
       activateVolumeFallback(vol, `Falha ao descompactar ${fmt} (RAR5/corrompido)`);
@@ -886,7 +1217,7 @@ async function setActiveVolume(idx) {
     totalPages = pdfDoc.numPages;
     readerStatus.classList.add('hidden');
     readerModeHint.textContent = 'Arraste para o lado, clique nas bordas ou use ← →';
-    await showStaticPage(1);
+    await showStaticPage(Math.min(safeStartPage, totalPages));
   } catch {
     activateVolumeFallback(vol, 'Falha ao decodificar PDF');
   }
@@ -950,11 +1281,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') goHorizontal('prev');
 });
 
-volumeSelect.addEventListener('change', (e) => setActiveVolume(Number(e.target.value)));
-prevVolumeBtn.addEventListener('click', () => setActiveVolume(activeVolumeIdx - 1));
-nextVolumeBtn.addEventListener('click', () => setActiveVolume(activeVolumeIdx + 1));
+volumeSelect.addEventListener('change', (e) => setActiveVolume(Number(e.target.value), 1));
+prevVolumeBtn.addEventListener('click', () => setActiveVolume(activeVolumeIdx - 1, 1));
+nextVolumeBtn.addEventListener('click', () => setActiveVolume(activeVolumeIdx + 1, 1));
 
 closeModal.addEventListener('click', () => {
+  saveReadingProgress();
   readerModal.classList.add('hidden');
   readerFrame.src = '';
   readerMode = null;
@@ -1072,7 +1404,7 @@ function remergeCatalog(catalog) {
       }))
       .sort((a, b) => collator.compare(`${a.title} ${a.edition}`, `${b.title} ${b.edition}`));
 
-    return { ...root, items };
+    return { ...root, rootName: formatRootDisplayName(root.rootName), items };
   });
 }
 
@@ -1122,7 +1454,7 @@ async function syncDrive(silent = false) {
         id: selectedRoot,
         name: 'Pasta selecionada'
       };
-      if (!silent) statusEl.textContent = `Sincronizando ${targetRoot.rootName || targetRoot.name}...`;
+      if (!silent) statusEl.textContent = `Sincronizando ${formatRootDisplayName(targetRoot.rootName || targetRoot.name)}...`;
       const res = await collectFilesBFS(
         { id: selectedRoot, name: targetRoot.rootName || targetRoot.name },
         (scanned, found) => {
@@ -1155,7 +1487,7 @@ async function syncDrive(silent = false) {
 
       for (const root of rootFolders) {
         const res = await collectFilesBFS(root, (scanned, found, errs) => {
-          statusEl.textContent = `📁 ${root.name}: ${scanned} pastas • ${found} HQs${errs ? ` • ${errs} bloqueadas` : ''}`;
+          statusEl.textContent = `📁 ${formatRootDisplayName(root.name)}: ${scanned} pastas • ${found} HQs${errs ? ` • ${errs} bloqueadas` : ''}`;
         });
         filesByRoot.set(root.id, res.files);
         unifiedCatalog = mergeByTitleAndEdition(rootFolders, filesByRoot);
