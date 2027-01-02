@@ -12,7 +12,7 @@ const CACHE_STORE = 'catalog_store';
 const CACHE_KEY = `unified_v5_${ROOT_FOLDER_ID}`;
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
-const MAX_FOLDERS = 120;
+const MAX_FOLDERS = 3000;
 const FETCH_TIMEOUT_MS = 25000;
 
 const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
@@ -283,7 +283,7 @@ async function listChildren(folderId) {
     files.push(...(data.files || []));
     pageToken = data.nextPageToken || '';
     pages += 1;
-  } while (pageToken && pages < 5);
+  } while (pageToken && pages < 25);
 
   return files;
 }
@@ -311,7 +311,7 @@ async function collectFilesBFS(rootFolder, onProgress) {
 
       for (const f of children) {
         if (f.mimeType === FOLDER_MIME) {
-          if (!visited.has(f.id) && visited.size < MAX_FOLDERS * 2) {
+          if (!visited.has(f.id) && visited.size < MAX_FOLDERS * 3) {
             visited.add(f.id);
             queue.push({ id: f.id, pathParts: [...current.pathParts, f.name] });
           }
@@ -455,7 +455,7 @@ function renderCatalog(extraNote = '') {
 
     if (!filtered.length) return;
 
-    const visible = filtered.slice(0, 150);
+    const visible = filtered;
     const volCount = filtered.reduce((acc, it) => acc + it.volumes.length, 0);
     totalEditions += filtered.length;
     totalVolumes += volCount;
