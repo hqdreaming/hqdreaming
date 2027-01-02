@@ -69,6 +69,32 @@
   </section>
 
   <main class="container">
+    <!-- Seções adicionadas -->
+    <section id="continueReadingSection" class="root-section hidden">
+      <div class="root-header">
+        <h3>Continuar lendo</h3>
+        <span id="continueReadingMeta">Seu progresso salvo</span>
+      </div>
+      <div id="continueReadingGrid" class="grid"></div>
+    </section>
+
+    <section id="famousComicsSection" class="root-section hidden">
+      <div class="root-header">
+        <h3>HQs mais famosas</h3>
+        <span>Destaques e maiores coleções</span>
+      </div>
+      <div id="famousComicsGrid" class="grid"></div>
+    </section>
+
+    <section id="recommendationsSection" class="root-section hidden">
+      <div class="root-header">
+        <h3>Recomendações de HQs</h3>
+        <span id="recommendationsMeta">Baseadas no seu histórico</span>
+      </div>
+      <div id="recommendationsGrid" class="grid"></div>
+    </section>
+
+    <!-- Catálogo completo -->
     <div id="catalogContainer" class="catalog"></div>
   </main>
 
@@ -90,6 +116,10 @@
       <button id="prevPage" type="button">◀ Voltar</button>
       <span id="pageIndicator" class="page-indicator">Página 1 / 1</span>
       <button id="nextPage" type="button">Avançar ▶</button>
+      <button id="zoomOutBtn" type="button" title="Diminuir zoom">-</button>
+      <span id="zoomIndicator" class="page-indicator">100%</span>
+      <button id="zoomInBtn" type="button" title="Ampliar zoom">+</button>
+      <button id="fitWidthBtn" type="button" title="Ajustar à largura da tela">Largura</button>
       <span id="readerModeHint" class="reader-hint">Arraste para o lado, clique nas bordas ou use ← →</span>
     </div>
 
