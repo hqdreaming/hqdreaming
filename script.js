@@ -433,24 +433,39 @@ function inspectFormats() {
 }
 
 function exportCatalogJson(filename = 'catalogo.json') {
-  if (!isAdmin()) return;
+  if (!isAdmin()) {
+    statusEl.textContent = 'Apenas Admin pode exportar o catálogo.';
+    return;
+  }
   if (!Array.isArray(unifiedCatalog) || !unifiedCatalog.length) {
     statusEl.textContent = 'Nada para exportar. Sincronize o Drive primeiro.';
     return;
   }
 
-  const blob = new Blob([JSON.stringify(unifiedCatalog)], {
-    type: 'application/json;charset=utf-8'
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  statusEl.textContent = `✅ ${filename} exportado com sucesso.`;
+  try {
+    const selectedRoot = rootFilter?.value || 'ALL';
+    const payload =
+      selectedRoot === 'ALL'
+        ? unifiedCatalog
+        : unifiedCatalog.filter((r) => r.rootId === selectedRoot);
+
+    const jsonText = JSON.stringify(payload);
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = selectedRoot === 'ALL' ? filename : `catalogo-${selectedRoot}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    statusEl.textContent = `✅ Exportado (${(blob.size / (1024 * 1024)).toFixed(2)} MB).`;
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = `❌ Falha ao exportar JSON: ${err.message}`;
+  }
 }
 
 function renderCatalog(extraNote = '') {
@@ -1063,7 +1078,6 @@ syncBtn?.addEventListener('click', () => {
 });
 
 exportJsonBtn?.addEventListener('click', () => {
-  if (!isAdmin()) return;
   exportCatalogJson('catalogo.json');
 });
 
