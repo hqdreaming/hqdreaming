@@ -2,6 +2,7 @@
 const API_KEY = 'AIzaSyAk1t_xXwzgaaX_GKdXeEv1bOCKe8LOeaE';
 const ROOT_FOLDER_ID = '1bKItlwUctANgjJ4pbqZUVS5WdsaAs-wB';
 const STATIC_CATALOG_URL = './catalogo.json';
+const PUBLIC_READ_ONLY_CATALOG = true;
 
 // Proxy próprio com CORS liberado (Cloudflare Worker)
 const CUSTOM_CORS_PROXY = 'https://hqdreaming-proxy.eagleclash123.workers.dev/?url=';
@@ -9,7 +10,7 @@ const CUSTOM_CORS_PROXY = 'https://hqdreaming-proxy.eagleclash123.workers.dev/?u
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const CACHE_DB_NAME = 'hqdreaming_db_v5';
 const CACHE_STORE = 'catalog_store';
-const CACHE_KEY = `unified_v5_${ROOT_FOLDER_ID}`;
+const CACHE_KEY = `unified_static_v6_${ROOT_FOLDER_ID}`;
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
 const MAX_FOLDERS = 3000;
@@ -480,12 +481,12 @@ function renderCatalog(extraNote = '') {
   unifiedCatalog.forEach((root) => {
     if (selectedRoot !== 'ALL' && root.rootId !== selectedRoot) return;
 
-    const filtered = root.items
+    const filtered = (root.items || [])
       .map((item) => {
         const matchingVolumes =
           selectedFormat === 'ALL'
-            ? item.volumes
-            : item.volumes.filter((v) => detectVolumeFormat(v) === selectedFormat);
+            ? (item.volumes || [])
+            : (item.volumes || []).filter((v) => detectVolumeFormat(v) === selectedFormat);
 
         if (!matchingVolumes.length) return null;
 
@@ -969,13 +970,24 @@ inspectFormatsBtn?.addEventListener('click', inspectFormats);
 searchInput.addEventListener('input', () => renderCatalog());
 
 function normalizeImportedCatalog(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (Array.isArray(raw?.catalog)) return raw.catalog;
-  if (Array.isArray(raw?.data)) return raw.data;
-  return [];
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.catalog)
+      ? raw.catalog
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : [];
+
+  if (!list.length) return [];
+
+  if (!list[0]?.items && (list[0]?.title || list[0]?.volumes)) {
+    return [{ rootId: ROOT_FOLDER_ID, rootName: 'HqDreaming', items: list }];
+  }
+
+  return list;
 }
 
-async function tryLoadStaticCatalog(timeoutMs = 8000) {
+async function tryLoadStaticCatalog(timeoutMs = 12000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -991,6 +1003,7 @@ async function tryLoadStaticCatalog(timeoutMs = 8000) {
 }
 
 async function syncDrive(silent = false) {
+  if (!isAdmin()) return;
   if (isSyncing) return;
   isSyncing = true;
   if (syncBtn) syncBtn.disabled = true;
@@ -1117,7 +1130,7 @@ clearCacheBtn?.addEventListener('click', async () => {
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
-    statusEl.textContent = 'Cache limpo. Clique em Sincronizar Drive.';
+    statusEl.textContent = 'Cache limpo. Recarregue para ler o catalogo.json.';
   } catch {
     statusEl.textContent = 'Não foi possível limpar o cache.';
   }
@@ -1126,14 +1139,24 @@ clearCacheBtn?.addEventListener('click', async () => {
 async function init() {
   const cached = await readCache();
   if (cached?.data?.length) {
-    unifiedCatalog = cached.data;
+    unifiedCatalog = normalizeImportedCatalog(cached.data);
     populateRootFilter();
     renderCatalog('cache local');
+
+    if (isAdmin() && !PUBLIC_READ_ONLY_CATALOG) {
+      const fresh = await tryLoadStaticCatalog();
+      if (fresh?.length) {
+        unifiedCatalog = fresh;
+        await writeCache(unifiedCatalog);
+        populateRootFilter();
+        renderCatalog('catalogo.json');
+      }
+    }
     return;
   }
 
-  const staticCatalog = await tryLoadStaticCatalog();
-  if (staticCatalog) {
+  const staticCatalog = await tryLoadStaticCatalog(12000);
+  if (staticCatalog?.length) {
     unifiedCatalog = staticCatalog;
     await writeCache(unifiedCatalog);
     populateRootFilter();
@@ -1141,7 +1164,11 @@ async function init() {
     return;
   }
 
-  statusEl.textContent = 'Catálogo estático não encontrado. Entre como Admin para sincronizar.';
+  if (isAdmin()) {
+    statusEl.textContent = 'catalogo.json não encontrado. Sincronize o Drive e exporte o JSON.';
+  } else {
+    statusEl.textContent = 'Catálogo estático indisponível no momento.';
+  }
 }
 
 init();
