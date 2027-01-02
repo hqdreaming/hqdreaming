@@ -26,6 +26,7 @@ const inspectFormatsBtn = document.getElementById('inspectFormatsBtn');
 const searchInput = document.getElementById('searchInput');
 const syncBtn = document.getElementById('syncBtn');
 const importJsonBtn = document.getElementById('importJsonBtn');
+const exportJsonBtn = document.getElementById('exportJsonBtn');
 const jsonFileInput = document.getElementById('jsonFileInput');
 const clearCacheBtn = document.getElementById('clearCacheBtn');
 
@@ -429,6 +430,27 @@ function inspectFormats() {
     `Formatos -> CBZ: ${counts.CBZ} • CBR: ${counts.CBR} • PDF: ${counts.PDF}` +
     (counts.OUTRO ? ` • OUTRO: ${counts.OUTRO}` : '') +
     ' (tabela completa no Console F12)';
+}
+
+function exportCatalogJson(filename = 'catalogo.json') {
+  if (!isAdmin()) return;
+  if (!Array.isArray(unifiedCatalog) || !unifiedCatalog.length) {
+    statusEl.textContent = 'Nada para exportar. Sincronize o Drive primeiro.';
+    return;
+  }
+
+  const blob = new Blob([JSON.stringify(unifiedCatalog)], {
+    type: 'application/json;charset=utf-8'
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  statusEl.textContent = `✅ ${filename} exportado com sucesso.`;
 }
 
 function renderCatalog(extraNote = '') {
@@ -1038,6 +1060,11 @@ async function syncDrive(silent = false) {
 syncBtn?.addEventListener('click', () => {
   if (!isAdmin()) return;
   syncDrive(false);
+});
+
+exportJsonBtn?.addEventListener('click', () => {
+  if (!isAdmin()) return;
+  exportCatalogJson('catalogo.json');
 });
 
 importJsonBtn?.addEventListener('click', () => {
