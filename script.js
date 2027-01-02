@@ -10,7 +10,7 @@ const CUSTOM_CORS_PROXY = 'https://hqdreaming-proxy.eagleclash123.workers.dev/?u
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const CACHE_DB_NAME = 'hqdreaming_db_v5';
 const CACHE_STORE = 'catalog_store';
-const CACHE_KEY = `unified_merged_v7_${ROOT_FOLDER_ID}`;
+const CACHE_KEY = `unified_saga_v8_${ROOT_FOLDER_ID}`;
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 
 const MAX_FOLDERS = 3000;
@@ -970,15 +970,33 @@ inspectFormatsBtn?.addEventListener('click', inspectFormats);
 searchInput.addEventListener('input', () => renderCatalog());
 
 function canonicalSeriesKey(comic) {
+  const folderText = String(comic?.folderLabel || '');
+  const parts = folderText
+    .split(/\s*(?:\/|•)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
   const rawTitle = String(comic?.title || '');
   const edition = String(comic?.edition || '');
   const firstVolName = String(comic?.volumes?.[0]?.name || '');
 
-  const yearMatch = `${edition} ${rawTitle} ${firstVolName}`.match(/\b(19\d{2}|20\d{2})\b/);
+  const yearMatch = `${edition} ${folderText} ${rawTitle} ${firstVolName}`.match(/\b(19\d{2}|20\d{2})\b/);
   const year = yearMatch ? yearMatch[1] : 'PADRAO';
+
+  // Se vier de uma árvore tipo "Guerras Secretas / 2015 / 01 - ...", agrupa pela saga + ano
+  if (parts.length >= 2) {
+    const sagaCandidate = parts[0]
+      .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+      .replace(/\b(marvel|dc|scan|hq|cbr|cbz|pdf|completo|pack)\b/gi, ' ');
+    const sagaNorm = normalizeText(sagaCandidate);
+    if (sagaNorm && sagaNorm.length >= 3) {
+      return `SAGA__${sagaNorm}__${year}`;
+    }
+  }
 
   const baseTitle = normalizeText(
     rawTitle
+      .replace(/^\d{1,3}\s*[-–._]?\s*/, '')
       .replace(/#\d+\b/g, ' ')
       .replace(/\b(parte|pt|vol|volume|ed|edicao|edição|cap|capitulo|capítulo|n|num|numero|número)\s*[-_.]?\s*\d+\b/gi, ' ')
       .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
@@ -997,15 +1015,28 @@ function remergeCatalog(catalog) {
     for (const comic of root.items || []) {
       const key = canonicalSeriesKey(comic);
       if (!grouped.has(key)) {
-        const yearMatch = `${comic.edition || ''} ${comic.title || ''}`.match(/\b(19\d{2}|20\d{2})\b/);
+        const yearMatch = `${comic.edition || ''} ${comic.folderLabel || ''} ${comic.title || ''}`.match(/\b(19\d{2}|20\d{2})\b/);
+
+        const sagaTitle =
+          key.startsWith('SAGA__') && comic.folderLabel
+            ? cleanTitleArtifacts(
+                comic.folderLabel.split(/\s*(?:\/|•)\s*/)[0].replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+              ).toUpperCase()
+            : '';
+
+        const displayTitle =
+          sagaTitle ||
+          cleanTitleArtifacts(
+            String(comic.title || '')
+              .replace(/^\d{1,3}\s*[-–._]?\s*/, '')
+              .replace(/#\d+\b/g, ' ')
+              .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
+          ).toUpperCase() ||
+          comic.title;
+
         grouped.set(key, {
           key,
-          title:
-            cleanTitleArtifacts(
-              String(comic.title || '')
-                .replace(/#\d+\b/g, ' ')
-                .replace(/\b(19\d{2}|20\d{2})\b/g, ' ')
-            ).toUpperCase() || comic.title,
+          title: displayTitle,
           edition: yearMatch ? yearMatch[1] : (comic.edition || 'EDIÇÃO PADRÃO'),
           folderLabels: new Set(comic.folderLabel ? [comic.folderLabel] : []),
           cover: comic.cover || '',
