@@ -38,11 +38,11 @@
             <option value="CBR">CBR</option>
             <option value="PDF">PDF</option>
           </select>
-          <button id="inspectFormatsBtn" type="button" class="btn-secondary">Listar formatos</button>
-          <button id="syncBtn" type="button" class="btn-primary">Sincronizar Drive</button>
-          <button id="importJsonBtn" type="button" class="btn-secondary">Importar JSON</button>
+          <button id="inspectFormatsBtn" type="button" class="btn-secondary admin-only hidden">Listar formatos</button>
+          <button id="syncBtn" type="button" class="btn-primary admin-only hidden">Sincronizar Drive</button>
+          <button id="importJsonBtn" type="button" class="btn-secondary admin-only hidden">Importar JSON</button>
           <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
-          <button id="clearCacheBtn" type="button" class="btn-ghost" title="Limpar cache local">Limpar cache</button>
+          <button id="clearCacheBtn" type="button" class="btn-ghost admin-only hidden" title="Limpar cache local">Limpar cache</button>
           <button id="openAuthBtn" type="button" class="btn-secondary">Entrar</button>
           <button id="logoutBtn" type="button" class="btn-ghost hidden">Sair</button>
         </div>
