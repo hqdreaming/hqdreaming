@@ -33,6 +33,8 @@
   const profileLogoutBtn = document.getElementById('profileLogoutBtn');
   const profileFeedback = document.getElementById('profileFeedback');
 
+  const adminOnlyEls = document.querySelectorAll('.admin-only');
+
   let isRegisterMode = false;
   let currentUser = null;
   let draftAvatar = '';
@@ -41,6 +43,17 @@
 
   function getAuthToken() {
     return localStorage.getItem(AUTH_TOKEN_KEY) || '';
+  }
+
+  function isAdminUser(user) {
+    return Boolean(user && user.role === 'admin');
+  }
+
+  function applyAdminUi(user) {
+    const show = isAdminUser(user);
+    adminOnlyEls.forEach((el) => {
+      el.classList.toggle('hidden', !show);
+    });
   }
 
   function applyAccentColor(color) {
@@ -58,6 +71,7 @@
 
   function renderNavState(user) {
     currentUser = user;
+    applyAdminUi(user);
     if (!openAuthBtn || !logoutBtn) return;
 
     if (user) {
@@ -75,7 +89,7 @@
       }
 
       const span = document.createElement('span');
-      span.textContent = label;
+      span.textContent = isAdminUser(user) ? `${label} (Admin)` : label;
       openAuthBtn.appendChild(span);
 
       logoutBtn.classList.remove('hidden');
@@ -227,7 +241,7 @@
   authForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const route = isRegisterMode ? '/auth/register' : '/auth/login';
-    if (authFeedback) authFeedback.textContent = 'A processar...';
+    if (authFeedback) authFeedback.textContent = 'Processando...';
 
     try {
       const payload = {
@@ -246,7 +260,7 @@
 
       if (isRegisterMode) {
         resetAuthMode();
-        if (authFeedback) authFeedback.textContent = 'Perfil criado! Agora faz login.';
+        if (authFeedback) authFeedback.textContent = 'Perfil criado! Agora faça login.';
         return;
       }
 
@@ -307,7 +321,7 @@
     if (!token) return;
 
     if (saveProfileBtn) saveProfileBtn.disabled = true;
-    if (profileFeedback) profileFeedback.textContent = 'A guardar perfil...';
+    if (profileFeedback) profileFeedback.textContent = 'Salvando perfil...';
 
     try {
       const res = await fetch(`${AUTH_API_URL}/auth/profile`, {
@@ -325,7 +339,7 @@
         })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Falha ao guardar perfil.');
+      if (!res.ok) throw new Error(data.error || 'Falha ao salvar perfil.');
 
       renderNavState(data.user);
       if (profileFeedback) profileFeedback.textContent = 'Perfil atualizado!';
@@ -337,6 +351,13 @@
     }
   });
 
-  window.HqAuth = { getAuthToken, getCurrentUser: () => currentUser };
+  window.HqAuth = {
+    getAuthToken,
+    getCurrentUser: () => currentUser,
+    isAdmin: () => isAdminUser(currentUser)
+  };
+
+  // Garante que os botões administrativos comecem ocultos antes da validação da sessão
+  applyAdminUi(null);
   checkSession();
 })();
